@@ -6,6 +6,7 @@ Speech Panel v2 — Thai / English Speech-to-Text
 """
 import threading, io, wave, time, json, re, queue
 import os, sys, webbrowser
+import urllib.parse, urllib.request
 import datetime, traceback, ctypes, ctypes.wintypes as _wt
 import tkinter as tk
 from tkinter import messagebox
@@ -13,7 +14,6 @@ import customtkinter as ctk
 import numpy as np
 import sounddevice as sd
 import speech_recognition as sr
-from deep_translator import GoogleTranslator
 import pyperclip
 import keyboard
 try:
@@ -2064,6 +2064,16 @@ class SpeechPanel(ctk.CTk):
 
     # ── Translation ───────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _gtranslate(text: str, src: str, tgt: str) -> str:
+        params = urllib.parse.urlencode({'client': 'gtx', 'sl': src, 'tl': tgt, 'dt': 't', 'q': text})
+        req = urllib.request.Request(
+            f'https://translate.googleapis.com/translate_a/single?{params}',
+            headers={'User-Agent': 'Mozilla/5.0'})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = json.loads(r.read())
+        return ''.join(chunk[0] for chunk in data[0] if chunk[0])
+
     def _do_translate(self):
         text = self._combined_tb.get('1.0','end').strip()
         if not text: self.show_toast('กล่องรวมว่าง','info'); return
@@ -2072,11 +2082,11 @@ class SpeechPanel(ctk.CTk):
         self._trans_btn.configure(text='กำลังแปล...')
         def do():
             try:
-                t1 = GoogleTranslator(source=src, target=tgt).translate(text)
-                t2 = GoogleTranslator(source=tgt, target=src).translate(t1)
+                t1 = self._gtranslate(text, src, tgt)
+                t2 = self._gtranslate(t1, tgt, src)
                 def upd(): self._set_tb(self._trans_box,t1); self._set_tb(self._cross_box,t2); self._trans_btn.configure(text='แปล')
                 self.after(0, upd)
-            except Exception: self.after(0, lambda: self._trans_btn.configure(text='แปล ⚠️'))
+            except Exception as e: self.after(0, lambda err=e: (self._trans_btn.configure(text='แปล ⚠️'), self.show_toast(str(err)[:100], 'error')))
         threading.Thread(target=do, daemon=True).start()
 
     def _copy_trans(self):
