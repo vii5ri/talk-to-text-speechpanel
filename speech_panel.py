@@ -1319,6 +1319,7 @@ class SpeechPanel(ctk.CTk):
         self.deiconify()
         self.update_idletasks()                      # force complete render
         self.geometry(f'+{tx}+{ty}')                # snap in — already rendered
+        self.update_idletasks()                      # flush geometry so winfo_y() is accurate
         self.lift()
 
     def _toggle_visibility(self):
@@ -1420,7 +1421,7 @@ class SpeechPanel(ctk.CTk):
         self._update_lock_btn()
         self._update_auto_expand_btn()
         if self._auto_collapse:
-            self._monitor_leave()
+            self.after(600, self._monitor_leave)   # grace period — let mouse reach panel
 
     def _toggle_collapse(self):
         if self._edge_tab:          # currently collapsed → expand
@@ -1542,29 +1543,31 @@ class SpeechPanel(ctk.CTk):
             expand_lbl.pack(fill='both', expand=True, side='left')
             lock_lbl.pack(fill='y', side='right', ipadx=7)
         hover_job = [None]
-        def _on_enter(e=None):
-            if not self._auto_expand:
-                return
+        def _cancel_hover():
             if hover_job[0]:
                 try: tab.after_cancel(hover_job[0])
                 except Exception: pass
+                hover_job[0] = None
+        def _on_enter(e=None):
+            if not self._auto_expand:
+                return
+            _cancel_hover()
             hover_job[0] = tab.after(350, self._expand_panel)
+        def _on_leave(e=None):
+            _cancel_hover()
         def _toggle_lock(e=None):
             self._auto_expand = not self._auto_expand
             self._cfg['auto_expand'] = self._auto_expand
             _save_cfg(self._cfg)
-            if self._auto_expand:
-                lock_lbl.configure(bg=C['accent'], text='🔓')
-            else:
-                lock_lbl.configure(bg=C['red'], text='🔒')
-                if hover_job[0]:
-                    try: tab.after_cancel(hover_job[0])
-                    except Exception: pass
-                    hover_job[0] = None
+            if not self._auto_expand:
+                _cancel_hover()
+            self._expand_panel()   # clicking lock always expands
         expand_lbl.bind('<Button-1>', lambda e: self._expand_panel())
         expand_lbl.bind('<Enter>', _on_enter)
+        expand_lbl.bind('<Leave>', _on_leave)
         lock_lbl.bind('<Button-1>', _toggle_lock)
         tab.bind('<Enter>', _on_enter)
+        tab.bind('<Leave>', _on_leave)
         self._edge_tab = tab
         self._edge_indicator = indicator
         if indicator:
@@ -1591,6 +1594,7 @@ class SpeechPanel(ctk.CTk):
         hz.configure(bg='#000000')
         hz.geometry(f'{hz_w}x{hz_h}+{hz_x}+{hz_y}')
         hz.bind('<Enter>', _on_enter)
+        hz.bind('<Leave>', _on_leave)
         hz.bind('<Button-1>', lambda e: self._expand_panel())
         self._edge_tab_hover = hz
 
