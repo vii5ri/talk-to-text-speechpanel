@@ -176,7 +176,7 @@ def _fix_punct_spacing(text: str) -> str:
 
 def _load_cfg() -> dict:
     try:
-        with open(_CFG, encoding='utf-8') as f:
+        with open(_CFG, encoding='utf-8-sig') as f:   # utf-8-sig strips BOM if present
             return json.load(f)
     except json.JSONDecodeError:
         import shutil
