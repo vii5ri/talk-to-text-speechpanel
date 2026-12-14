@@ -7,6 +7,7 @@ Speech Panel v2 — Thai / English Speech-to-Text
 import threading, io, wave, time, json, re, queue
 import os, sys, webbrowser
 import urllib.parse, urllib.request
+import http.client, uuid as _uuid
 import datetime, traceback, ctypes, ctypes.wintypes as _wt
 import tkinter as tk
 from tkinter import messagebox
@@ -907,9 +908,10 @@ class SpeechPanel(ctk.CTk):
             button_hover_color=C['purple'], text_color=C['text'])
         self._ai_menu.pack(side='right', padx=(4, 2), pady=5)
         # STT engine dropdown (left of AI Chat)
-        _init_engine = '🌐 Google' if self._cfg.get('stt_engine', 'google') == 'google' else '🤖 Whisper GPU'
+        _engine_map = {'google': '🌐 Google', 'whisper': '🤖 Whisper GPU', 'groq': '⚡ Groq Whisper'}
+        _init_engine = _engine_map.get(self._cfg.get('stt_engine', 'google'), '🌐 Google')
         self._engine_menu = ctk.CTkOptionMenu(
-            hdr, values=['🌐 Google', '🤖 Whisper GPU'],
+            hdr, values=['🌐 Google', '🤖 Whisper GPU', '⚡ Groq Whisper'],
             command=self._set_engine,
             width=148, height=34, font=_f(10),
             fg_color=C['card2'], button_color=C['accent'],
@@ -1830,7 +1832,12 @@ class SpeechPanel(ctk.CTk):
                 '⚠️ Whisper GPU โหลดไม่ได้ — ใช้ Google STT แทน'))
 
     def _set_engine(self, val: str):
-        engine = 'whisper' if 'Whisper' in val else 'google'
+        if 'Groq' in val:
+            engine = 'groq'
+        elif 'Whisper' in val:
+            engine = 'whisper'
+        else:
+            engine = 'google'
         self._cfg['stt_engine'] = engine
         _save_cfg(self._cfg)
         if engine == 'whisper' and not self._whisper:
@@ -1883,14 +1890,50 @@ class SpeechPanel(ctk.CTk):
         """STT/transcription error — does NOT close stream or change recording state."""
         self._set_status(f'⚠️ {msg}')
 
+    def _groq_transcribe(self, raw: np.ndarray) -> str:
+        """Send audio to Groq Whisper API and return transcript."""
+        if not self._gemini_key:
+            raise Exception('ไม่มี Groq API Key — ใส่ใน ⚙️ Settings')
+        buf = io.BytesIO()
+        with wave.open(buf, 'wb') as wf:
+            wf.setnchannels(1); wf.setsampwidth(2)
+            wf.setframerate(SAMPLERATE); wf.writeframes(raw.tobytes())
+        wav_data = buf.getvalue()
+        boundary = _uuid.uuid4().hex
+        lang_code = self._lang.split('-')[0]   # 'th-TH' → 'th'
+        body = (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+            f'filename="audio.wav"\r\nContent-Type: audio/wav\r\n\r\n'
+        ).encode() + wav_data + (
+            f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\n'
+            f'whisper-large-v3\r\n'
+            f'--{boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\n'
+            f'{lang_code}\r\n'
+            f'--{boundary}\r\nContent-Disposition: form-data; name="response_format"\r\n\r\n'
+            f'json\r\n'
+            f'--{boundary}--\r\n'
+        ).encode()
+        conn = http.client.HTTPSConnection('api.groq.com', timeout=30)
+        conn.request('POST', '/openai/v1/audio/transcriptions', body=body, headers={
+            'Authorization': f'Bearer {self._gemini_key}',
+            'Content-Type': f'multipart/form-data; boundary={boundary}',
+        })
+        resp = conn.getresponse()
+        data = json.loads(resp.read())
+        conn.close()
+        if resp.status != 200:
+            raise Exception(data.get('error', {}).get('message', f'HTTP {resp.status}'))
+        return data.get('text', '').strip()
+
     def _transcribe_free(self, chunks):
         try:
             if not chunks:
                 self.after(0, lambda: self._stt_err('ไม่มีเสียง')); return
             raw = np.concatenate(chunks, axis=0)
-            use_whisper = (self._cfg.get('stt_engine', 'google') == 'whisper'
-                           and self._whisper)
-            if use_whisper:
+            engine = self._cfg.get('stt_engine', 'google')
+            if engine == 'groq':
+                text = self._groq_transcribe(raw)
+            elif engine == 'whisper' and self._whisper:
                 audio_f32 = raw.flatten().astype(np.float32) / 32768.0
                 lang = _WHISPER_LANG.get(self._lang, 'th')
                 segments, _ = self._whisper.transcribe(
@@ -1912,7 +1955,7 @@ class SpeechPanel(ctk.CTk):
                 self.after(0, lambda: self._stt_err('ฟังไม่ได้ยิน'))
         except sr.UnknownValueError: self.after(0, lambda: self._stt_err('ฟังไม่ได้ยิน'))
         except sr.RequestError:      self.after(0, lambda: self._stt_err('ไม่มีอินเทอร์เน็ต'))
-        except Exception as e:       self.after(0, lambda err=e: self._stt_err(str(err)[:50]))
+        except Exception as e:       self.after(0, lambda err=e: self._stt_err(str(err)[:60]))
 
     # ── Common ────────────────────────────────────────────────────────────────
 
