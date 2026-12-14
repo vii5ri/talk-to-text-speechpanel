@@ -89,9 +89,17 @@ AI_CHATS   = {
 # ── Config ────────────────────────────────────────────────────────────────────
 _BASE = os.path.dirname(os.path.abspath(
     sys.executable if getattr(sys, 'frozen', False) else __file__))
-_CFG       = os.path.join(_BASE, 'speech_panel_config.json')
+_CFG_DIR   = os.path.join(os.environ.get('APPDATA', _BASE), 'SpeechPanel')
+os.makedirs(_CFG_DIR, exist_ok=True)
+_CFG       = os.path.join(_CFG_DIR, 'speech_panel_config.json')
 _ICON_FILE = os.path.join(_BASE, 'speech_panel.ico')
-_LOG_FILE  = os.path.join(_BASE, 'speech_panel_crash.log')
+_LOG_FILE  = os.path.join(_CFG_DIR, 'speech_panel_crash.log')
+# Migrate config from old location (next to EXE) if AppData copy absent
+_CFG_OLD = os.path.join(_BASE, 'speech_panel_config.json')
+if not os.path.exists(_CFG) and os.path.exists(_CFG_OLD):
+    import shutil as _shutil
+    try: _shutil.copy2(_CFG_OLD, _CFG)
+    except Exception: pass
 VERSION    = '2.0.1'
 
 # ── Single-instance guard ──────────────────────────────────────────────────────
